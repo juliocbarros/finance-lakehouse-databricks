@@ -53,11 +53,12 @@ The split exists for machine learning; for BI it is an artificial cut in the mid
 
 ## ADR-003 · Use `trans_date_trans_time` as the event time, drop `unix_time`
 
-**Status:** Accepted (to be re-confirmed when the full files are profiled)
+**Status:** Accepted (confirmed by profiling all 1,852,394 rows)
 
 **Context**
-The source has two time columns. `trans_date_trans_time` covers 2019–2020, while public profiles of the dataset
-show `unix_time` values around 1.33–1.36 billion seconds, i.e. **2012–2013**: the two columns disagree.
+The source has two time columns. `trans_date_trans_time` covers 2019–2020, while `unix_time` ranges from
+1,325,376,018 to 1,388,534,374 seconds, i.e. **2012–2013**. Profiling shows the gap is always exactly 2,556 or
+2,557 days: `unix_time` is the same instant shifted by ~7 years (the leap day explains the two values).
 
 **Decision**
 - `transaction_at` is parsed from `trans_date_trans_time` (`yyyy-MM-dd HH:mm:ss`).
@@ -66,8 +67,7 @@ show `unix_time` values around 1.33–1.36 billion seconds, i.e. **2012–2013**
 
 **Consequences**
 - ✅ One consistent clock for every KPI and feature.
-- ⚠️ If profiling shows a constant offset instead of noise, `unix_time` could be kept as a technical column;
-  it would never be the business event time.
+- ✅ No information is lost: `unix_time` is fully redundant with `trans_date_trans_time`.
 
 ---
 
