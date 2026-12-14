@@ -98,6 +98,7 @@ Full records in [`docs/decisions.md`](docs/decisions.md).
   initials, ZIP3, rounded coordinates, birth year)
 - **ADR-005** · Transparent rule-based fraud baseline, with leakage-free features computed from the past only
 - **ADR-006** · CI/CD with bundles and a least-privilege service principal
+- **ADR-007** · Expected rescued columns declared explicitly; any other rescued column still fails the Bronze gate
 
 ## Quality and testing
 

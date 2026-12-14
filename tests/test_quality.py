@@ -1,4 +1,4 @@
-from common.quality import TableFacts, reconcile
+from common.quality import TableFacts, reconcile, unexpected_rescued_condition
 
 FILES = {"fraudTrain.csv", "fraudTest.csv"}
 
@@ -54,3 +54,13 @@ def test_empty_table_and_schema_drift_are_reported():
     issues = reconcile(facts(bronze_rows=0, rescued_rows=5, expected_rows=None))
     assert any("empty" in i for i in issues)
     assert any("schema drift" in i for i in issues)
+
+
+def test_unexpected_rescued_condition_ignores_known_keys_and_file_path():
+    sql = unexpected_rescued_condition({"", "_c0"})
+    assert sql.startswith("_rescued_data IS NOT NULL")
+    assert "array('', '_c0', '_file_path')" in sql
+
+
+def test_unexpected_rescued_condition_escapes_quotes():
+    assert "'it''s'" in unexpected_rescued_condition({"it's"})

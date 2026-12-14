@@ -156,3 +156,26 @@ whether the data itself is sound.
 - ✅ Production runs are reproducible and auditable; the deploy identity cannot touch other projects.
 - ⚠️ Tables are owned by the service principal: analysts get read access through
   [`02_grant_read_access.sql`](../src/00_setup/02_grant_read_access.sql).
+
+---
+
+## ADR-007 · Expected rescued columns are declared, everything else is still schema drift
+
+**Status:** Accepted (found on the first Databricks run)
+
+**Context**
+The first CSV column of the card fraud files has an **empty header**: it is the pandas index exported by the
+dataset author. Auto Loader leaves a column without a name out of the inferred schema, so its value is stored in
+`_rescued_data` on **every** row (`{"": "0", "_file_path": "..."}`). The Bronze gate treated any non-empty
+`_rescued_data` as schema drift and failed with 1,852,394 rescued rows, even though no business column was affected.
+
+**Decision**
+- Known rescued columns are declared per table in `config.py` (`EXPECTED_RESCUED_KEYS`), with the reason.
+- The gate parses `_rescued_data` as a map, removes the declared keys and Auto Loader's `_file_path`, and fails
+  only if **anything else** is left. The notebook still prints how many rows carry rescued data.
+- The index column is not renamed or forced into the schema: Bronze keeps the file as received.
+
+**Consequences**
+- ✅ The pipeline runs, and a real change in the source (a new or renamed column) still stops it.
+- ✅ The exception is explicit, reviewed in a PR and covered by unit and Spark tests.
+- ⚠️ A new table with the same pattern needs its own entry in `EXPECTED_RESCUED_KEYS`.

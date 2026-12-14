@@ -47,6 +47,12 @@ EXPECTED_ROWS: dict[str, int] = {"CCTX": 1_296_675 + 555_719}
 # Files intentionally not loaded (none so far)
 EXCLUDED_FILES: dict[str, set[str]] = {}
 
+# Source columns that Auto Loader always routes to _rescued_data, and why (ADR-007).
+# The Bronze gate ignores these keys and still fails on any OTHER rescued column (real schema drift).
+# CCTX: the first CSV column has an empty header (pandas index exported by the dataset author). Auto Loader
+# leaves it out of the inferred schema, so its value lands in _rescued_data on every row.
+EXPECTED_RESCUED_KEYS: dict[str, set[str]] = {"CCTX": {"", "_c0"}}
+
 
 def parse_table_selection(selection: str) -> list[str]:
     """Turn a widget value like 'ALL' or 'cctx' into a validated list of table codes."""

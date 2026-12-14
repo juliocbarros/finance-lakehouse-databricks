@@ -14,7 +14,9 @@ pyspark = pytest.importorskip("pyspark")
 from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
+from common.config import EXPECTED_RESCUED_KEYS  # noqa: E402
 from common.gold_models import MODELS_BY_NAME, build_tests, render_sql, sql_files  # noqa: E402
+from common.quality import unexpected_rescued_condition  # noqa: E402
 from common.silver_framework import SilverRunStats, schema_coverage_issues  # noqa: E402
 from common.silver_runner import transform  # noqa: E402
 from common.silver_specs import SPECS_BY_CODE  # noqa: E402
@@ -44,14 +46,17 @@ def pipeline(spark, tmp_path_factory):
     landing = tmp_path_factory.mktemp("landing")
     landed_rows = write_csv(landing / "fraudTrain.csv", "train") + write_csv(landing / "fraudTest.csv", "test")
 
-    # Bronze: same reader options as the Auto Loader notebook (all strings + lineage columns)
+    # Bronze: same reader options as the Auto Loader notebook (all strings + lineage columns).
+    # Like Auto Loader, the unnamed index column is left out of the schema and its value is rescued (ADR-007).
     bronze = (
         spark.read.option("header", "true").option("quote", '"').option("escape", '"')
         .csv(str(landing))
         .withColumn("_source_file", F.col("_metadata.file_path"))
         .withColumn("_file_modified_at", F.col("_metadata.file_modification_time"))
         .withColumn("_ingested_at", F.current_timestamp())
-        .withColumn("_rescued_data", F.lit(None).cast("string"))
+        .withColumn("_rescued_data", F.to_json(F.create_map(
+            F.lit(""), F.col("_c0"), F.lit("_file_path"), F.col("_metadata.file_path"))))
+        .drop("_c0")
     )
 
     spec = SPECS_BY_CODE["CCTX"]
@@ -94,6 +99,15 @@ def test_silver_minimizes_pii_and_cleans_values(spark):
     assert "street" not in row and "unix_time" not in row and "cc_num" not in row
     assert 0 <= row["distance_km"] < 200
     assert row["cardholder_age"] == row["transaction_at"].year - 1978
+
+
+def test_bronze_gate_ignores_the_unnamed_index_but_catches_real_drift(spark, pipeline):
+    condition = F.expr(unexpected_rescued_condition(EXPECTED_RESCUED_KEYS["CCTX"]))
+    bronze = pipeline["bronze"]
+    assert bronze.filter("_rescued_data IS NOT NULL").count() == bronze.count()
+    assert bronze.filter(condition).count() == 0
+    drifted = bronze.limit(3).withColumn("_rescued_data", F.lit('{"":"1","new_col":"x","_file_path":"f.csv"}'))
+    assert drifted.filter(condition).count() == 3
 
 
 def test_train_and_test_files_are_kept_as_split(spark):
