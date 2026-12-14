@@ -42,7 +42,8 @@ flowchart LR
     C -->|reconciliation gate| C
     C -->|spec-driven PySpark<br/>quarantine · PII minimization| D[(Silver<br/>clean · typed)]
     D -->|SQL models + data tests<br/>features · fraud rules| E[(Gold<br/>star schema)]
-    E --> F[Power BI report]
+    E --> F[AI/BI dashboard<br/>deployed by the bundle]
+    E --> G[Power BI report]
 ```
 
 | Layer   | Unity Catalog object                 | Responsibility                                                   |
@@ -76,7 +77,7 @@ Details and every data test: [`docs/gold_data_model.md`](docs/gold_data_model.md
 ## Tech stack
 
 Databricks (Free Edition) · Unity Catalog · Delta Lake · PySpark · Spark SQL · Auto Loader ·
-Declarative Automation Bundles · GitHub Actions · Power BI (PBIP)
+Declarative Automation Bundles · AI/BI dashboards · GitHub Actions · Power BI (PBIP)
 
 ## Repository structure
 
@@ -92,7 +93,7 @@ Declarative Automation Bundles · GitHub Actions · Power BI (PBIP)
 ├── scripts/              # Data upload and docs generators
 ├── tests/                # Unit tests + end-to-end Spark test on a Kaggle-format sample
 ├── docs/                 # Requirements, data models, decisions (ADRs), upload guide
-├── dashboards/           # Power BI project (PBIP) — next phase
+├── dashboards/           # AI/BI dashboard (JSON, deployed by the bundle) and Power BI project
 └── .github/workflows/    # CI / CD
 ```
 
@@ -141,6 +142,7 @@ Locally: `pip install ruff pytest pyspark==3.5.3` (Java 17), then `ruff check . 
 - [x] Gold star schema with fraud features, rule flags and data tests ([data model](docs/gold_data_model.md))
 - [x] Orchestration job (bundle) + CI/CD
 - [x] First full run on Databricks and baseline KPIs ([results](docs/business_requirements.md#baseline-findings-first-run))
+- [x] Databricks AI/BI dashboard as code, deployed by CD ([details](dashboards/README.md))
 - [ ] Power BI report: Fraud Overview and Detection Performance (PBIP)
 - [ ] ML model (MLflow) compared against the rule baseline on the test split
 

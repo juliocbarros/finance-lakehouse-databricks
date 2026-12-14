@@ -1,0 +1,1628 @@
+{
+  "datasets": [
+    {
+      "name": "ds_daily",
+      "displayName": "Daily fraud by category",
+      "queryLines": [
+        "SELECT d.date, d.year_month, c.category_label, c.channel,\n",
+        "       f.transactions, f.amount, f.fraud_transactions, f.fraud_amount,\n",
+        "       f.alerts, f.true_positives, f.false_positives, f.false_negatives, f.fraud_amount_caught\n",
+        "FROM fact_fraud_daily f\n",
+        "JOIN dim_date d ON f.date_key = d.date_key\n",
+        "JOIN dim_category c ON f.category = c.category\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Transactions",
+          "expression": "SUM(`transactions`)"
+        },
+        {
+          "displayName": "Fraud Transactions",
+          "expression": "SUM(`fraud_transactions`)"
+        },
+        {
+          "displayName": "Fraud Rate",
+          "expression": "SUM(`fraud_transactions`) * 1.0 / SUM(`transactions`)"
+        },
+        {
+          "displayName": "Fraud Losses",
+          "expression": "SUM(`fraud_amount`)"
+        },
+        {
+          "displayName": "Loss Rate bps",
+          "expression": "SUM(`fraud_amount`) * 10000.0 / SUM(`amount`)"
+        },
+        {
+          "displayName": "Alerts",
+          "expression": "SUM(`alerts`)"
+        },
+        {
+          "displayName": "True Positives",
+          "expression": "SUM(`true_positives`)"
+        },
+        {
+          "displayName": "False Positives",
+          "expression": "SUM(`false_positives`)"
+        },
+        {
+          "displayName": "Alert Precision",
+          "expression": "SUM(`true_positives`) * 1.0 / SUM(`alerts`)"
+        },
+        {
+          "displayName": "Capture Rate",
+          "expression": "SUM(`true_positives`) * 1.0 / SUM(`fraud_transactions`)"
+        },
+        {
+          "displayName": "Dollar Capture Rate",
+          "expression": "SUM(`fraud_amount_caught`) * 1.0 / SUM(`fraud_amount`)"
+        }
+      ]
+    },
+    {
+      "name": "ds_hour",
+      "displayName": "Fraud by hour of day",
+      "queryLines": [
+        "SELECT to_date(f.transaction_at) AS date, c.channel, h.hour, h.hour_label, h.day_part,\n",
+        "       count(*) AS transactions, sum(CASE WHEN f.is_fraud THEN 1 ELSE 0 END) AS fraud_transactions\n",
+        "FROM fact_card_transaction f\n",
+        "JOIN dim_hour h ON f.transaction_hour = h.hour\n",
+        "JOIN dim_category c ON f.category = c.category\n",
+        "GROUP BY ALL\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Fraud Rate",
+          "expression": "SUM(`fraud_transactions`) * 1.0 / SUM(`transactions`)"
+        }
+      ]
+    },
+    {
+      "name": "ds_cardholder",
+      "displayName": "Fraud by cardholder profile",
+      "queryLines": [
+        "SELECT to_date(f.transaction_at) AS date, c.channel, ch.age_band_2020 AS age_band,\n",
+        "       CASE ch.gender WHEN 'F' THEN 'Female' WHEN 'M' THEN 'Male' END AS gender,\n",
+        "       count(*) AS transactions, sum(CASE WHEN f.is_fraud THEN 1 ELSE 0 END) AS fraud_transactions\n",
+        "FROM fact_card_transaction f\n",
+        "JOIN dim_cardholder ch ON f.card_id = ch.card_id\n",
+        "JOIN dim_category c ON f.category = c.category\n",
+        "GROUP BY ALL\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Fraud Rate",
+          "expression": "SUM(`fraud_transactions`) * 1.0 / SUM(`transactions`)"
+        }
+      ]
+    },
+    {
+      "name": "ds_rules",
+      "displayName": "Rule performance",
+      "queryLines": [
+        "WITH base AS (\n",
+        "  SELECT to_date(f.transaction_at) AS date, c.channel, f.dataset_split, f.is_fraud,\n",
+        "         f.rule_high_amount, f.rule_night_window, f.rule_high_velocity, f.rule_amount_spike, f.is_alert\n",
+        "  FROM fact_card_transaction f\n",
+        "  JOIN dim_category c ON f.category = c.category\n",
+        ")\n",
+        "SELECT date, channel, dataset_split, rule,\n",
+        "       sum(CASE WHEN flagged THEN 1 ELSE 0 END) AS flagged,\n",
+        "       sum(CASE WHEN flagged AND is_fraud THEN 1 ELSE 0 END) AS frauds_flagged,\n",
+        "       sum(CASE WHEN is_fraud THEN 1 ELSE 0 END) AS fraud_transactions\n",
+        "FROM base\n",
+        "LATERAL VIEW stack(5,\n",
+        "  '1 High amount', rule_high_amount,\n",
+        "  '2 Night window', rule_night_window,\n",
+        "  '3 High velocity', rule_high_velocity,\n",
+        "  '4 Amount spike', rule_amount_spike,\n",
+        "  '5 Alert (2+ rules)', is_alert) r AS rule, flagged\n",
+        "GROUP BY ALL\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Precision",
+          "expression": "SUM(`frauds_flagged`) * 1.0 / SUM(`flagged`)"
+        },
+        {
+          "displayName": "Capture Rate",
+          "expression": "SUM(`frauds_flagged`) * 1.0 / SUM(`fraud_transactions`)"
+        }
+      ]
+    },
+    {
+      "name": "ds_threshold",
+      "displayName": "Alert threshold trade-off",
+      "queryLines": [
+        "SELECT to_date(f.transaction_at) AS date, c.channel,\n",
+        "       concat(CAST(k.min_rules AS STRING), '+ rules') AS alert_threshold,\n",
+        "       sum(CASE WHEN f.rules_triggered >= k.min_rules THEN 1 ELSE 0 END) AS alerts,\n",
+        "       sum(CASE WHEN f.rules_triggered >= k.min_rules AND f.is_fraud THEN 1 ELSE 0 END) AS true_positives,\n",
+        "       sum(CASE WHEN f.is_fraud THEN 1 ELSE 0 END) AS fraud_transactions\n",
+        "FROM fact_card_transaction f\n",
+        "JOIN dim_category c ON f.category = c.category\n",
+        "CROSS JOIN (SELECT explode(array(1, 2, 3, 4)) AS min_rules) k\n",
+        "GROUP BY ALL\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Precision",
+          "expression": "SUM(`true_positives`) * 1.0 / SUM(`alerts`)"
+        },
+        {
+          "displayName": "Capture Rate",
+          "expression": "SUM(`true_positives`) * 1.0 / SUM(`fraud_transactions`)"
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Fraud Overview",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Card Fraud — Overview\n",
+                "**1.85M card transactions (2019–2020), 999 cardholders, 693 merchants.** Fraud is rare in count but expensive:\n",
+                "0.5% of transactions carry ~4% of the dollars, concentrated in **online** categories and at **night**.\n",
+                "Data: `finance_lake.gold` (synthetic Kaggle dataset). Use the **Filters** page to slice by date or channel.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_transactions",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Transactions)",
+                      "expression": "MEASURE(`Transactions`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Transactions",
+                "showTitle": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Transactions)",
+                  "displayName": "Transactions",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_fraud_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Fraud Rate)",
+                      "expression": "MEASURE(`Fraud Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Fraud rate",
+                "showTitle": true,
+                "description": "Fraud transactions ÷ transactions",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Fraud Rate)",
+                  "displayName": "Fraud rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_losses",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Fraud Losses)",
+                      "expression": "MEASURE(`Fraud Losses`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Fraud losses",
+                "showTitle": true,
+                "description": "Sum of fraudulent amounts",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Fraud Losses)",
+                  "displayName": "Fraud losses",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_loss_bps",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Loss Rate bps)",
+                      "expression": "MEASURE(`Loss Rate bps`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Loss rate (bps)",
+                "showTitle": true,
+                "description": "Fraud dollars per 10,000 dollars spent",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Loss Rate bps)",
+                  "displayName": "Loss rate (bps)",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "trend_fraud_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "monthly(date)",
+                      "expression": "DATE_TRUNC(\"MONTH\", `date`)"
+                    },
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    },
+                    {
+                      "name": "measure(Fraud Rate)",
+                      "expression": "MEASURE(`Fraud Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "monthly(date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Month"
+                },
+                "y": {
+                  "fieldName": "measure(Fraud Rate)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Fraud rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "channel",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Online",
+                        "color": "#E15759"
+                      },
+                      {
+                        "value": "In-person",
+                        "color": "#4E79A7"
+                      },
+                      {
+                        "value": "Unspecified",
+                        "color": "#BAB0AC"
+                      }
+                    ]
+                  },
+                  "displayName": "Channel"
+                }
+              },
+              "frame": {
+                "title": "Monthly fraud rate by channel",
+                "showTitle": true,
+                "description": "Online categories carry the highest fraud rate (1.2% vs 0.8% in-person)",
+                "showDescription": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 8,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "losses_by_channel",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    },
+                    {
+                      "name": "measure(Fraud Losses)",
+                      "expression": "MEASURE(`Fraud Losses`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "channel",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Channel"
+                },
+                "y": {
+                  "fieldName": "measure(Fraud Losses)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Fraud losses",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "channel",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Online",
+                        "color": "#E15759"
+                      },
+                      {
+                        "value": "In-person",
+                        "color": "#4E79A7"
+                      },
+                      {
+                        "value": "Unspecified",
+                        "color": "#BAB0AC"
+                      }
+                    ]
+                  },
+                  "displayName": "Channel"
+                }
+              },
+              "frame": {
+                "title": "Fraud losses by channel",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 5,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "rate_by_hour",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_hour",
+                  "fields": [
+                    {
+                      "name": "hour_label",
+                      "expression": "`hour_label`"
+                    },
+                    {
+                      "name": "day_part",
+                      "expression": "`day_part`"
+                    },
+                    {
+                      "name": "measure(Fraud Rate)",
+                      "expression": "MEASURE(`Fraud Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_label",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "alphabetical"
+                    }
+                  },
+                  "displayName": "Hour"
+                },
+                "y": {
+                  "fieldName": "measure(Fraud Rate)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Fraud rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "day_part",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Night",
+                        "color": "#E15759"
+                      },
+                      {
+                        "value": "Evening",
+                        "color": "#F28E2C"
+                      },
+                      {
+                        "value": "Morning",
+                        "color": "#4E79A7"
+                      },
+                      {
+                        "value": "Afternoon",
+                        "color": "#76B7B2"
+                      }
+                    ]
+                  },
+                  "displayName": "Day part"
+                }
+              },
+              "frame": {
+                "title": "Fraud rate by hour of day",
+                "showTitle": true,
+                "description": "Fraud clusters between 22:00 and 03:00",
+                "showDescription": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "losses_by_category",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "category_label",
+                      "expression": "`category_label`"
+                    },
+                    {
+                      "name": "measure(Fraud Losses)",
+                      "expression": "MEASURE(`Fraud Losses`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "measure(Fraud Losses)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Fraud losses",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "category_label",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Category"
+                }
+              },
+              "frame": {
+                "title": "Fraud losses by merchant category",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "rate_by_age",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_cardholder",
+                  "fields": [
+                    {
+                      "name": "age_band",
+                      "expression": "`age_band`"
+                    },
+                    {
+                      "name": "gender",
+                      "expression": "`gender`"
+                    },
+                    {
+                      "name": "measure(Fraud Rate)",
+                      "expression": "MEASURE(`Fraud Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "age_band",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "alphabetical"
+                    }
+                  },
+                  "displayName": "Age band (in 2020)"
+                },
+                "y": {
+                  "fieldName": "measure(Fraud Rate)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Fraud rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "gender",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Female",
+                        "color": "#B07AA1"
+                      },
+                      {
+                        "value": "Male",
+                        "color": "#4E79A7"
+                      }
+                    ]
+                  },
+                  "displayName": "Gender"
+                }
+              },
+              "frame": {
+                "title": "Fraud rate by cardholder age and gender",
+                "showTitle": true
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 12,
+            "height": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "detection",
+      "displayName": "Detection Performance",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_detection",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Detection Performance — rule-based baseline\n",
+                "Four explainable rules (high amount, night window, 24h velocity, amount spike); an **alert** is raised when\n",
+                "**2+ rules** fire. The rules catch **~58% of fraud cases but ~87% of fraud dollars**, at the cost of low precision:\n",
+                "~11 legitimate transactions are flagged per fraud caught. This is the baseline the ML module has to beat.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_alerts",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Alerts)",
+                      "expression": "MEASURE(`Alerts`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Alerts",
+                "showTitle": true,
+                "description": "Transactions flagged by 2+ rules",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Alerts)",
+                  "displayName": "Alerts",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_precision",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Alert Precision)",
+                      "expression": "MEASURE(`Alert Precision`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Alert precision",
+                "showTitle": true,
+                "description": "Share of alerts that were fraud",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Alert Precision)",
+                  "displayName": "Alert precision",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_capture",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Capture Rate)",
+                      "expression": "MEASURE(`Capture Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Fraud capture rate",
+                "showTitle": true,
+                "description": "Share of fraud transactions alerted",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Capture Rate)",
+                  "displayName": "Fraud capture rate",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_dollar_capture",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "measure(Dollar Capture Rate)",
+                      "expression": "MEASURE(`Dollar Capture Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "frame": {
+                "title": "Fraud dollars caught",
+                "showTitle": true,
+                "description": "Share of fraud dollars alerted",
+                "showDescription": true
+              },
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Dollar Capture Rate)",
+                  "displayName": "Fraud dollars caught",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "rules_comparison",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_rules",
+                  "fields": [
+                    {
+                      "name": "rule",
+                      "expression": "`rule`"
+                    },
+                    {
+                      "name": "measure(Precision)",
+                      "expression": "MEASURE(`Precision`)"
+                    },
+                    {
+                      "name": "measure(Capture Rate)",
+                      "expression": "MEASURE(`Capture Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "rule",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "alphabetical"
+                    }
+                  },
+                  "displayName": "Rule"
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "measure(Precision)",
+                      "displayName": "Precision"
+                    },
+                    {
+                      "fieldName": "measure(Capture Rate)",
+                      "displayName": "Capture rate"
+                    }
+                  ]
+                }
+              },
+              "frame": {
+                "title": "Precision vs capture rate per rule",
+                "showTitle": true,
+                "description": "Night window catches most fraud but is noisy; velocity adds little on this dataset",
+                "showDescription": true
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "threshold_tradeoff",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_threshold",
+                  "fields": [
+                    {
+                      "name": "alert_threshold",
+                      "expression": "`alert_threshold`"
+                    },
+                    {
+                      "name": "measure(Precision)",
+                      "expression": "MEASURE(`Precision`)"
+                    },
+                    {
+                      "name": "measure(Capture Rate)",
+                      "expression": "MEASURE(`Capture Rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "alert_threshold",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "alphabetical"
+                    }
+                  },
+                  "displayName": "Alert when"
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "measure(Precision)",
+                      "displayName": "Precision"
+                    },
+                    {
+                      "fieldName": "measure(Capture Rate)",
+                      "displayName": "Capture rate"
+                    }
+                  ]
+                }
+              },
+              "frame": {
+                "title": "Alert threshold trade-off",
+                "showTitle": true,
+                "description": "Requiring more rules raises precision and lowers capture (current setting: 2+ rules)",
+                "showDescription": true
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "alerts_by_month",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "monthly(date)",
+                      "expression": "DATE_TRUNC(\"MONTH\", `date`)"
+                    },
+                    {
+                      "name": "measure(True Positives)",
+                      "expression": "MEASURE(`True Positives`)"
+                    },
+                    {
+                      "name": "measure(False Positives)",
+                      "expression": "MEASURE(`False Positives`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "monthly(date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Month"
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "measure(True Positives)",
+                      "displayName": "Fraud alerted (true positives)"
+                    },
+                    {
+                      "fieldName": "measure(False Positives)",
+                      "displayName": "Legitimate alerted (false positives)"
+                    }
+                  ]
+                }
+              },
+              "frame": {
+                "title": "Monthly alerts by outcome",
+                "showTitle": true,
+                "description": "Analyst workload: every bar is an alert to review",
+                "showDescription": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 8,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "train_vs_test",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_rules",
+                  "fields": [
+                    {
+                      "name": "dataset_split",
+                      "expression": "`dataset_split`"
+                    },
+                    {
+                      "name": "measure(Precision)",
+                      "expression": "MEASURE(`Precision`)"
+                    },
+                    {
+                      "name": "measure(Capture Rate)",
+                      "expression": "MEASURE(`Capture Rate`)"
+                    }
+                  ],
+                  "disaggregated": false,
+                  "filters": [
+                    {
+                      "expression": "`rule` = '5 Alert (2+ rules)'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "dataset_split",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "custom-order",
+                      "orderedValues": [
+                        "train",
+                        "test"
+                      ]
+                    }
+                  },
+                  "displayName": "Period"
+                },
+                "y": {
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "measure(Precision)",
+                      "displayName": "Precision"
+                    },
+                    {
+                      "fieldName": "measure(Capture Rate)",
+                      "displayName": "Capture rate"
+                    }
+                  ]
+                }
+              },
+              "frame": {
+                "title": "Alert (2+ rules): train vs test period",
+                "showTitle": true,
+                "description": "Test = 2nd half of 2020 (unseen period)",
+                "showDescription": true
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 11,
+            "width": 4,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "filters",
+      "displayName": "Filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "filter_date",
+            "queries": [
+              {
+                "name": "filter_date_ds_daily",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_date_ds_hour",
+                "query": {
+                  "datasetName": "ds_hour",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_date_ds_cardholder",
+                "query": {
+                  "datasetName": "ds_cardholder",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_date_ds_rules",
+                "query": {
+                  "datasetName": "ds_rules",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_date_ds_threshold",
+                "query": {
+                  "datasetName": "ds_threshold",
+                  "fields": [
+                    {
+                      "name": "date",
+                      "expression": "`date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "date",
+                    "displayName": "Date",
+                    "queryName": "filter_date_ds_daily"
+                  },
+                  {
+                    "fieldName": "date",
+                    "displayName": "Date",
+                    "queryName": "filter_date_ds_hour"
+                  },
+                  {
+                    "fieldName": "date",
+                    "displayName": "Date",
+                    "queryName": "filter_date_ds_cardholder"
+                  },
+                  {
+                    "fieldName": "date",
+                    "displayName": "Date",
+                    "queryName": "filter_date_ds_rules"
+                  },
+                  {
+                    "fieldName": "date",
+                    "displayName": "Date",
+                    "queryName": "filter_date_ds_threshold"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Date"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "filter_channel",
+            "queries": [
+              {
+                "name": "filter_channel_ds_daily",
+                "query": {
+                  "datasetName": "ds_daily",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_channel_ds_hour",
+                "query": {
+                  "datasetName": "ds_hour",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_channel_ds_cardholder",
+                "query": {
+                  "datasetName": "ds_cardholder",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_channel_ds_rules",
+                "query": {
+                  "datasetName": "ds_rules",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter_channel_ds_threshold",
+                "query": {
+                  "datasetName": "ds_threshold",
+                  "fields": [
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "channel",
+                    "displayName": "Channel",
+                    "queryName": "filter_channel_ds_daily"
+                  },
+                  {
+                    "fieldName": "channel",
+                    "displayName": "Channel",
+                    "queryName": "filter_channel_ds_hour"
+                  },
+                  {
+                    "fieldName": "channel",
+                    "displayName": "Channel",
+                    "queryName": "filter_channel_ds_cardholder"
+                  },
+                  {
+                    "fieldName": "channel",
+                    "displayName": "Channel",
+                    "queryName": "filter_channel_ds_rules"
+                  },
+                  {
+                    "fieldName": "channel",
+                    "displayName": "Channel",
+                    "queryName": "filter_channel_ds_threshold"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Channel"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#F7F8FA",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "widgetBorderColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#1D2B3A",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#4E79A7",
+        "#E15759",
+        "#F28E2C",
+        "#76B7B2",
+        "#59A14F",
+        "#EDC948",
+        "#B07AA1",
+        "#9C755F"
+      ],
+      "widgetHeaderAlignment": "LEFT",
+      "widgetCornerRadius": 8
+    }
+  }
+}

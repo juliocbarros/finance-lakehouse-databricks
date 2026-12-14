@@ -11,6 +11,10 @@ variables:
   catalog:
     description: Unity Catalog catalog used by the project
     default: finance_lake
+  warehouse_id:
+    description: SQL warehouse used by the dashboard (looked up by name, so no ID is hard-coded)
+    lookup:
+      warehouse: "Serverless Starter Warehouse"
   service_principal_id:
     description: Application ID of the service principal that runs production jobs
     default: ""
