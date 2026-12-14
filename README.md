@@ -7,10 +7,19 @@ Architecture** on **Databricks** with **Unity Catalog**, **Delta Lake** and **Py
 The lakehouse is organized by **domain**: card fraud is the first one; credit risk, markets and corporate
 finance follow on the same platform (see the [roadmap](#roadmap)).
 
-> 🚧 **Status:** pipeline code, quality gates, CI/CD and Gold model complete and tested locally on a Kaggle-format
-> sample. Next: first full run on Databricks, then the Power BI report.
+> 🚧 **Status:** pipeline running end to end on Databricks (1.85M rows in under 2 minutes, all quality gates and
+> 31 data tests green). Next: the Power BI report.
 
 ---
+
+## Results (first run)
+
+| Fraud rate | Fraud losses | Rule alerts: capture | Rule alerts: precision | Fraud dollars caught |
+|---:|---:|---:|---:|---:|
+| 0.52% | $5.12M (395 bps) | 57.8% | 8.7% | 86.7% |
+
+A transparent 4-rule baseline already protects 87% of fraud dollars; precision is the gap the ML module must close.
+Details: [baseline findings](docs/business_requirements.md#baseline-findings-first-run).
 
 ## Business context
 
@@ -131,7 +140,7 @@ Locally: `pip install ruff pytest pyspark==3.5.3` (Java 17), then `ruff check . 
 - [x] Business requirements mapped to KPIs ([doc](docs/business_requirements.md))
 - [x] Gold star schema with fraud features, rule flags and data tests ([data model](docs/gold_data_model.md))
 - [x] Orchestration job (bundle) + CI/CD
-- [ ] First full run on Databricks and baseline KPIs
+- [x] First full run on Databricks and baseline KPIs ([results](docs/business_requirements.md#baseline-findings-first-run))
 - [ ] Power BI report: Fraud Overview and Detection Performance (PBIP)
 - [ ] ML model (MLflow) compared against the rule baseline on the test split
 
